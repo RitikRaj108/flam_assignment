@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Dynamic Bézier String</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <style>
+    body {
+      margin: 0;
+      background: #0b0b0b;
+      overflow: hidden;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+
+    canvas {
+      display: block;
+    }
+
+    button {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      border: none;
+      background: #00ffd0;
+      font-size: 14px;
+      cursor: pointer;
+      z-index: 10;
+    }
+  </style>
+</head>
+
+<body>
+  <button onclick="activateMotion()">Enable Motion</button>
+  <canvas id="stage"></canvas>
+
+  <script>
+    /* ================= CANVAS ================= */
+    const stage = document.getElementById("stage");
+    const pen = stage.getContext("2d");
+
+    function fitScreen() {
+      stage.width = window.innerWidth;
+      stage.height = window.innerHeight;
+
+      start.x = 140;
+      start.y = stage.height / 2;
+      end.x = stage.width - 140;
+      end.y = stage.height / 2;
+    }
+
+    window.addEventListener("resize", fitScreen);
+
+    /* ================= VECTOR ================= */
+    class Point {
+      constructor(x = 0, y = 0) {
+        this.x = x;
+        this.y = y;
+      }
+      add(p) {
+        return new Point(this.x + p.x, this.y + p.y);
+      }
+      sub(p) {
+        return new Point(this.x - p.x, this.y - p.y);
+      }
+      mul(n) {
+        return new Point(this.x * n, this.y * n);
+      }
+      len() {
+        return Math.hypot(this.x, this.y);
+      }
+      norm() {
+        const l = this.len();
+        return l === 0 ? new Point() : this.mul(1 / l);
+      }
+    }
+
+    /* ================= POINTS ================= */
+    const start = new Point();
+    const end = new Point();
+
+    let handleA = new Point();
+    let handleB = new Point();
+
+    let velA = new Point();
+    let velB = new Point();
+
+    let target = new Point();
+
+    fitScreen();
+
+    handleA.x = stage.width / 2 - 130;
+    handleA.y = stage.height / 2;
+    handleB.x = stage.width / 2 + 130;
+    handleB.y = stage.height / 2;
+
+    target.x = stage.width / 2;
+    target.y = stage.height / 2;
+
+    /* ================= PHYSICS ================= */
+    const pull = 0.075;
+    const drag = 0.88;
+
+    /* ================= INPUT ================= */
+    window.addEventListener("mousemove", e => {
+      target.x = e.clientX;
+      target.y = e.clientY;
+    });
+
+    window.addEventListener("touchmove", e => {
+      const t = e.touches[0];
+      target.x = t.clientX;
+      target.y = t.clientY;
+    });
+
+    /* ================= GYRO ================= */
+    function activateMotion() {
+      if (
+        window.DeviceOrientationEvent &&
+        typeof DeviceOrientationEvent.requestPermission === "function"
+      ) {
+        DeviceOrientationEvent.requestPermission().then(r => {
+          if (r === "granted") {
+            window.addEventListener("deviceorientation", tilt);
+          }
+        });
+      } else {
+        window.addEventListener("deviceorientation", tilt);
+      }
+    }
+
+    function tilt(e) {
+      const x = e.gamma || 0;
+      const y = e.beta || 0;
+      target.x = stage.width / 2 + x * 9;
+      target.y = stage.height / 2 + y * 9;
+    }
+
+    /* ================= BEZIER ================= */
+    function bezier(t, a, b, c, d) {
+      const u = 1 - t;
+      return a.mul(u ** 3)
+        .add(b.mul(3 * u * u * t))
+        .add(c.mul(3 * u * t * t))
+        .add(d.mul(t ** 3));
+    }
+
+    function tangent(t, a, b, c, d) {
+      const u = 1 - t;
+      return b.sub(a).mul(3 * u * u)
+        .add(c.sub(b).mul(6 * u * t))
+        .add(d.sub(c).mul(3 * t * t));
+    }
+
+    /* ================= UPDATE ================= */
+    function update() {
+      velA = velA.add(target.sub(handleA).mul(pull)).mul(drag);
+      velB = velB.add(target.sub(handleB).mul(pull)).mul(drag);
+
+      handleA = handleA.add(velA);
+      handleB = handleB.add(velB);
+    }
+
+    /* ================= DRAW ================= */
+    function draw() {
+      pen.clearRect(0, 0, stage.width, stage.height);
+
+      // Rope
+      pen.beginPath();
+      for (let i = 0; i <= 100; i++) {
+        const t = i / 100;
+        const p = bezier(t, start, handleA, handleB, end);
+        i === 0 ? pen.moveTo(p.x, p.y) : pen.lineTo(p.x, p.y);
+      }
+      pen.strokeStyle = "#00ffd0";
+      pen.lineWidth = 3;
+      pen.stroke();
+
+      // Tangents
+      for (let t = 0; t <= 1; t += 0.12) {
+        const p = bezier(t, start, handleA, handleB, end);
+        const d = tangent(t, start, handleA, handleB, end).norm().mul(28);
+
+        pen.beginPath();
+        pen.moveTo(p.x, p.y);
+        pen.lineTo(p.x + d.x, p.y + d.y);
+        pen.strokeStyle = "#ff6666";
+        pen.stroke();
+      }
+
+      // Control points
+      [start, handleA, handleB, end].forEach((pt, i) => {
+        pen.beginPath();
+        pen.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
+        pen.fillStyle = i === 1 || i === 2 ? "#ffb347" : "#ffffff";
+        pen.fill();
+      });
+    }
+
+    /* ================= LOOP ================= */
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
